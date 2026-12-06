@@ -11,7 +11,8 @@ from app.config import settings
 from app.ingestion.chunker import chunk_pages
 from app.ingestion.parser import DocumentParseError, LibreOfficeNotFoundError, parse_document
 from app.retrieval import vector_store
-from app.retrieval.embeddings import EmbeddingError, embed_texts
+from app.openai_client import OpenAIServiceError
+from app.retrieval.embeddings import embed_texts
 
 ALLOWED_SUFFIXES = {".pdf", ".docx"}
 
@@ -87,7 +88,7 @@ def upload_documents(files: list[UploadFile] = File(...)) -> list[dict]:
             raise HTTPException(500, str(exc)) from exc
         if isinstance(exc, DocumentParseError):
             raise HTTPException(422, f"{upload.filename}: {exc}") from exc
-        if isinstance(exc, EmbeddingError):
+        if isinstance(exc, OpenAIServiceError):
             raise HTTPException(502, str(exc)) from exc
         raise
     return created

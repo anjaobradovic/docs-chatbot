@@ -1,8 +1,8 @@
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
+from app.openai_client import OpenAIServiceError
 from app.retrieval import hybrid
-from app.retrieval.embeddings import EmbeddingError
 
 router = APIRouter(prefix="/api/search", tags=["search"])
 
@@ -26,5 +26,5 @@ def search(
 ) -> list[dict]:
     try:
         return hybrid.search(q, k, document_ids)
-    except EmbeddingError as exc:
+    except OpenAIServiceError as exc:
         raise HTTPException(502, str(exc)) from exc

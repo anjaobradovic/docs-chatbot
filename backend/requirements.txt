@@ -8,3 +8,4 @@ tiktoken
 pytest
 openai
 chromadb
+rapidfuzz
