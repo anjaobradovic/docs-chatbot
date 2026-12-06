@@ -3,3 +3,6 @@ uvicorn[standard]
 python-multipart
 pydantic-settings
 python-dotenv
+pymupdf<2
+tiktoken
+pytest

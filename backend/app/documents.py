@@ -1,0 +1,96 @@
+import shutil
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+
+from fastapi import APIRouter, File, HTTPException, Response, UploadFile
+from pydantic import BaseModel
+
+from app import db
+from app.config import settings
+from app.ingestion.chunker import chunk_pages
+from app.ingestion.parser import DocumentParseError, LibreOfficeNotFoundError, parse_document
+
+ALLOWED_SUFFIXES = {".pdf", ".docx"}
+
+router = APIRouter(prefix="/api/documents", tags=["documents"])
+
+
+class DocumentOut(BaseModel):
+    id: str
+    name: str
+    page_count: int
+    chunk_count: int
+    created_at: str
+
+
+def files_dir() -> Path:
+    path = Path(settings.data_dir) / "files"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _remove(document: dict) -> None:
+    (files_dir() / document["stored_name"]).unlink(missing_ok=True)
+    db.delete_document(document["id"])
+
+
+def _ingest(upload: UploadFile) -> dict:
+    name = Path(upload.filename).name
+    document_id = str(uuid.uuid4())
+    stored_name = f"{document_id}{Path(name).suffix.lower()}"
+    path = files_dir() / stored_name
+    with path.open("wb") as out:
+        shutil.copyfileobj(upload.file, out)
+    try:
+        pages = parse_document(path)
+        chunks = chunk_pages(pages, document_id, name)
+        if not chunks:
+            raise DocumentParseError("No text could be extracted. Scanned documents are not supported.")
+        document = {
+            "id": document_id,
+            "name": name,
+            "stored_name": stored_name,
+            "page_count": len(pages),
+            "chunk_count": len(chunks),
+            "created_at": datetime.now(UTC).isoformat(),
+        }
+        db.insert_document(document, pages, chunks)
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    return document
+
+
+@router.post("", response_model=list[DocumentOut], status_code=201)
+def upload_documents(files: list[UploadFile] = File(...)) -> list[dict]:
+    for upload in files:
+        if Path(upload.filename or "").suffix.lower() not in ALLOWED_SUFFIXES:
+            raise HTTPException(400, f"Unsupported file type: {upload.filename}. Only PDF and DOCX files are allowed.")
+    created: list[dict] = []
+    try:
+        for upload in files:
+            created.append(_ingest(upload))
+    except Exception as exc:
+        for document in created:
+            _remove(document)
+        if isinstance(exc, LibreOfficeNotFoundError):
+            raise HTTPException(500, str(exc)) from exc
+        if isinstance(exc, DocumentParseError):
+            raise HTTPException(422, f"{upload.filename}: {exc}") from exc
+        raise
+    return created
+
+
+@router.get("", response_model=list[DocumentOut])
+def list_documents() -> list[dict]:
+    return db.list_documents()
+
+
+@router.delete("/{document_id}", status_code=204)
+def delete_document(document_id: str) -> Response:
+    document = db.get_document(document_id)
+    if document is None:
+        raise HTTPException(404, "Document not found.")
+    _remove(document)
+    return Response(status_code=204)
