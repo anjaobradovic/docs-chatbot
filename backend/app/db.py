@@ -32,6 +32,25 @@ CREATE TABLE IF NOT EXISTS chunks (
     text TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS chunks_document_id ON chunks(document_id);
+CREATE TRIGGER IF NOT EXISTS chunks_fts_insert AFTER INSERT ON chunks BEGIN
+    INSERT INTO chunks_fts(rowid, text) VALUES (new.rowid, new.text);
+END;
+CREATE TRIGGER IF NOT EXISTS chunks_fts_delete AFTER DELETE ON chunks BEGIN
+    INSERT INTO chunks_fts(chunks_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+END;
+CREATE TRIGGER IF NOT EXISTS chunks_fts_update AFTER UPDATE ON chunks BEGIN
+    INSERT INTO chunks_fts(chunks_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+    INSERT INTO chunks_fts(rowid, text) VALUES (new.rowid, new.text);
+END;
+"""
+
+FTS_SCHEMA = """
+CREATE VIRTUAL TABLE chunks_fts USING fts5(
+    text,
+    content='chunks',
+    content_rowid='rowid',
+    tokenize='porter unicode61'
+);
 """
 
 DOCUMENT_COLUMNS = "id, name, stored_name, page_count, chunk_count, created_at"
@@ -57,7 +76,12 @@ def connect() -> Iterator[sqlite3.Connection]:
 
 def init_db() -> None:
     with connect() as conn:
+        has_fts = conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'chunks_fts'").fetchone()
+        if not has_fts:
+            conn.executescript(FTS_SCHEMA)
         conn.executescript(SCHEMA)
+        if not has_fts:
+            conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('rebuild')")
 
 
 def insert_document(document: dict, pages: list[Page], chunks: list[Chunk]) -> None:
@@ -86,6 +110,18 @@ def get_document(document_id: str) -> dict | None:
     with connect() as conn:
         row = conn.execute(f"SELECT {DOCUMENT_COLUMNS} FROM documents WHERE id = ?", (document_id,)).fetchone()
     return dict(row) if row else None
+
+
+def get_chunks(chunk_ids: list[str]) -> dict[str, dict]:
+    if not chunk_ids:
+        return {}
+    placeholders = ", ".join("?" for _ in chunk_ids)
+    with connect() as conn:
+        rows = conn.execute(
+            f"SELECT id, document_id, document_name, page, text FROM chunks WHERE id IN ({placeholders})",
+            chunk_ids,
+        ).fetchall()
+    return {row["id"]: dict(row) for row in rows}
 
 
 def delete_document(document_id: str) -> None:

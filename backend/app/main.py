@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import db
 from app.documents import router as documents_router
+from app.search import router as search_router
 
 
 @asynccontextmanager
@@ -24,6 +25,7 @@ app.add_middleware(
 )
 
 app.include_router(documents_router)
+app.include_router(search_router)
 
 
 @app.get("/api/health")

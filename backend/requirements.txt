@@ -6,3 +6,5 @@ python-dotenv
 pymupdf<2
 tiktoken
 pytest
+openai
+chromadb

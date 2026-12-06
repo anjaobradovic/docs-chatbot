@@ -10,6 +10,8 @@ from app import db
 from app.config import settings
 from app.ingestion.chunker import chunk_pages
 from app.ingestion.parser import DocumentParseError, LibreOfficeNotFoundError, parse_document
+from app.retrieval import vector_store
+from app.retrieval.embeddings import EmbeddingError, embed_texts
 
 ALLOWED_SUFFIXES = {".pdf", ".docx"}
 
@@ -31,8 +33,9 @@ def files_dir() -> Path:
 
 
 def _remove(document: dict) -> None:
-    (files_dir() / document["stored_name"]).unlink(missing_ok=True)
+    vector_store.delete_document(document["id"])
     db.delete_document(document["id"])
+    (files_dir() / document["stored_name"]).unlink(missing_ok=True)
 
 
 def _ingest(upload: UploadFile) -> dict:
@@ -47,6 +50,7 @@ def _ingest(upload: UploadFile) -> dict:
         chunks = chunk_pages(pages, document_id, name)
         if not chunks:
             raise DocumentParseError("No text could be extracted. Scanned documents are not supported.")
+        embeddings = embed_texts([chunk.text for chunk in chunks])
         document = {
             "id": document_id,
             "name": name,
@@ -58,6 +62,11 @@ def _ingest(upload: UploadFile) -> dict:
         db.insert_document(document, pages, chunks)
     except Exception:
         path.unlink(missing_ok=True)
+        raise
+    try:
+        vector_store.add_chunks(chunks, embeddings)
+    except Exception:
+        _remove(document)
         raise
     return document
 
@@ -78,6 +87,8 @@ def upload_documents(files: list[UploadFile] = File(...)) -> list[dict]:
             raise HTTPException(500, str(exc)) from exc
         if isinstance(exc, DocumentParseError):
             raise HTTPException(422, f"{upload.filename}: {exc}") from exc
+        if isinstance(exc, EmbeddingError):
+            raise HTTPException(502, str(exc)) from exc
         raise
     return created
 
