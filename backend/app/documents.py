@@ -4,14 +4,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, Response, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from app import db
 from app.config import settings
 from app.ingestion.chunker import chunk_pages
-from app.ingestion.parser import DocumentParseError, LibreOfficeNotFoundError, parse_document
-from app.retrieval import vector_store
+from app.ingestion.parser import DocumentParseError, LibreOfficeNotFoundError, ensure_pdf, parse_pdf
 from app.openai_client import OpenAIServiceError
+from app.retrieval import vector_store
 from app.retrieval.embeddings import embed_texts
 
 ALLOWED_SUFFIXES = {".pdf", ".docx"}
@@ -33,10 +34,19 @@ def files_dir() -> Path:
     return path
 
 
+def _pdf_path(document_id: str) -> Path:
+    return files_dir() / f"{document_id}.pdf"
+
+
+def _delete_files(original: Path, document_id: str) -> None:
+    original.unlink(missing_ok=True)
+    _pdf_path(document_id).unlink(missing_ok=True)
+
+
 def _remove(document: dict) -> None:
     vector_store.delete_document(document["id"])
     db.delete_document(document["id"])
-    (files_dir() / document["stored_name"]).unlink(missing_ok=True)
+    _delete_files(files_dir() / document["stored_name"], document["id"])
 
 
 def _ingest(upload: UploadFile) -> dict:
@@ -47,7 +57,7 @@ def _ingest(upload: UploadFile) -> dict:
     with path.open("wb") as out:
         shutil.copyfileobj(upload.file, out)
     try:
-        pages = parse_document(path)
+        pages = parse_pdf(ensure_pdf(path))
         chunks = chunk_pages(pages, document_id, name)
         if not chunks:
             raise DocumentParseError("No text could be extracted. Scanned documents are not supported.")
@@ -62,7 +72,7 @@ def _ingest(upload: UploadFile) -> dict:
         }
         db.insert_document(document, pages, chunks)
     except Exception:
-        path.unlink(missing_ok=True)
+        _delete_files(path, document_id)
         raise
     try:
         vector_store.add_chunks(chunks, embeddings)
@@ -97,6 +107,20 @@ def upload_documents(files: list[UploadFile] = File(...)) -> list[dict]:
 @router.get("", response_model=list[DocumentOut])
 def list_documents() -> list[dict]:
     return db.list_documents()
+
+
+@router.get("/{document_id}/file")
+def get_document_file(document_id: str) -> FileResponse:
+    document = db.get_document(document_id)
+    path = _pdf_path(document_id)
+    if document is None or not path.exists():
+        raise HTTPException(404, "Document not found.")
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        filename=f"{Path(document['name']).stem}.pdf",
+        content_disposition_type="inline",
+    )
 
 
 @router.delete("/{document_id}", status_code=204)

@@ -66,39 +66,36 @@ def find_soffice() -> str:
     )
 
 
-def convert_docx_to_pdf(path: Path, out_dir: Path) -> Path:
+def convert_docx_to_pdf(path: Path, target: Path) -> Path:
     soffice = find_soffice()
-    profile = (out_dir / "profile").as_uri()
-    command = [
-        soffice,
-        f"-env:UserInstallation={profile}",
-        "--headless",
-        "--convert-to",
-        "pdf",
-        "--outdir",
-        str(out_dir),
-        str(path),
-    ]
-    try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=CONVERSION_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired as exc:
-        raise DocumentParseError("DOCX to PDF conversion timed out.") from exc
-    pdf_path = out_dir / f"{path.stem}.pdf"
-    if result.returncode != 0 or not pdf_path.exists():
-        details = (result.stderr or result.stdout).strip()
-        raise DocumentParseError(f"DOCX to PDF conversion failed. {details}".strip())
-    return pdf_path
-
-
-def parse_docx(path: Path) -> list[Page]:
     with tempfile.TemporaryDirectory() as tmp:
-        return parse_pdf(convert_docx_to_pdf(path, Path(tmp)))
+        out_dir = Path(tmp)
+        command = [
+            soffice,
+            f"-env:UserInstallation={(out_dir / 'profile').as_uri()}",
+            "--headless",
+            "--convert-to",
+            "pdf",
+            "--outdir",
+            str(out_dir),
+            str(path),
+        ]
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=CONVERSION_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired as exc:
+            raise DocumentParseError("DOCX to PDF conversion timed out.") from exc
+        converted = out_dir / f"{path.stem}.pdf"
+        if result.returncode != 0 or not converted.exists():
+            details = (result.stderr or result.stdout).strip()
+            raise DocumentParseError(f"DOCX to PDF conversion failed. {details}".strip())
+        shutil.move(converted, target)
+    return target
 
 
-def parse_document(path: Path) -> list[Page]:
+def ensure_pdf(path: Path) -> Path:
     suffix = path.suffix.lower()
     if suffix == ".pdf":
-        return parse_pdf(path)
+        return path
     if suffix == ".docx":
-        return parse_docx(path)
+        return convert_docx_to_pdf(path, path.with_suffix(".pdf"))
     raise DocumentParseError(f"Unsupported file type: {suffix}")
