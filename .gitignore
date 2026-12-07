@@ -15,7 +15,6 @@ npm-debug.log*
 !.env.example
 
 data/
-backend/data/
 
 .DS_Store
 

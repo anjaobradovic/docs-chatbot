@@ -26,7 +26,6 @@ class LibreOfficeNotFoundError(DocumentParseError):
 @dataclass
 class Page:
     number: int
-    raw_text: str
     text: str
 
 
@@ -36,11 +35,10 @@ def normalize(text: str) -> str:
 
 
 def _parse_page(number: int, page: pymupdf.Page) -> Page:
-    raw_text = page.get_text("text")
     blocks = page.get_text("blocks", sort=True)
     paragraphs = [normalize(block[4]) for block in blocks if block[6] == 0]
     text = "\n\n".join(p for p in paragraphs if p)
-    return Page(number=number, raw_text=raw_text, text=text)
+    return Page(number=number, text=text)
 
 
 def parse_pdf(path: Path) -> list[Page]:

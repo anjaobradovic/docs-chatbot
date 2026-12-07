@@ -5,7 +5,6 @@ from pathlib import Path
 
 from app.config import settings
 from app.ingestion.chunker import Chunk
-from app.ingestion.parser import Page
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS documents (
@@ -15,13 +14,6 @@ CREATE TABLE IF NOT EXISTS documents (
     page_count INTEGER NOT NULL,
     chunk_count INTEGER NOT NULL,
     created_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS pages (
-    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-    page INTEGER NOT NULL,
-    raw_text TEXT NOT NULL,
-    text TEXT NOT NULL,
-    PRIMARY KEY (document_id, page)
 );
 CREATE TABLE IF NOT EXISTS chunks (
     id TEXT PRIMARY KEY,
@@ -84,15 +76,11 @@ def init_db() -> None:
             conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('rebuild')")
 
 
-def insert_document(document: dict, pages: list[Page], chunks: list[Chunk]) -> None:
+def insert_document(document: dict, chunks: list[Chunk]) -> None:
     with connect() as conn:
         conn.execute(
             f"INSERT INTO documents ({DOCUMENT_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)",
             tuple(document[key] for key in DOCUMENT_COLUMNS.split(", ")),
-        )
-        conn.executemany(
-            "INSERT INTO pages (document_id, page, raw_text, text) VALUES (?, ?, ?, ?)",
-            [(document["id"], p.number, p.raw_text, p.text) for p in pages],
         )
         conn.executemany(
             "INSERT INTO chunks (id, document_id, document_name, page, position, text) VALUES (?, ?, ?, ?, ?, ?)",

@@ -11,7 +11,6 @@ from app import db
 from app.config import settings
 from app.ingestion.chunker import chunk_pages
 from app.ingestion.parser import DocumentParseError, LibreOfficeNotFoundError, ensure_pdf, parse_pdf
-from app.openai_client import OpenAIServiceError
 from app.retrieval import vector_store
 from app.retrieval.embeddings import embed_texts
 
@@ -26,6 +25,10 @@ class DocumentOut(BaseModel):
     page_count: int
     chunk_count: int
     created_at: str
+
+
+class UploadedDocumentOut(DocumentOut):
+    pages_without_text: int
 
 
 def files_dir() -> Path:
@@ -60,7 +63,7 @@ def _ingest(upload: UploadFile) -> dict:
         pages = parse_pdf(ensure_pdf(path))
         chunks = chunk_pages(pages, document_id, name)
         if not chunks:
-            raise DocumentParseError("No text could be extracted. Scanned documents are not supported.")
+            raise DocumentParseError("No extractable text was found. Scanned documents are not supported.")
         embeddings = embed_texts([chunk.text for chunk in chunks])
         document = {
             "id": document_id,
@@ -70,7 +73,7 @@ def _ingest(upload: UploadFile) -> dict:
             "chunk_count": len(chunks),
             "created_at": datetime.now(UTC).isoformat(),
         }
-        db.insert_document(document, pages, chunks)
+        db.insert_document(document, chunks)
     except Exception:
         _delete_files(path, document_id)
         raise
@@ -79,14 +82,14 @@ def _ingest(upload: UploadFile) -> dict:
     except Exception:
         _remove(document)
         raise
-    return document
+    return {**document, "pages_without_text": sum(1 for page in pages if not page.text)}
 
 
-@router.post("", response_model=list[DocumentOut], status_code=201)
+@router.post("", response_model=list[UploadedDocumentOut], status_code=201)
 def upload_documents(files: list[UploadFile] = File(...)) -> list[dict]:
     for upload in files:
         if Path(upload.filename or "").suffix.lower() not in ALLOWED_SUFFIXES:
-            raise HTTPException(400, f"Unsupported file type: {upload.filename}. Only PDF and DOCX files are allowed.")
+            raise HTTPException(400, f"{upload.filename or 'File'}: unsupported file type. Only PDF and DOCX files are allowed.")
     created: list[dict] = []
     try:
         for upload in files:
@@ -98,8 +101,6 @@ def upload_documents(files: list[UploadFile] = File(...)) -> list[dict]:
             raise HTTPException(500, str(exc)) from exc
         if isinstance(exc, DocumentParseError):
             raise HTTPException(422, f"{upload.filename}: {exc}") from exc
-        if isinstance(exc, OpenAIServiceError):
-            raise HTTPException(502, str(exc)) from exc
         raise
     return created
 

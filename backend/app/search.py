@@ -1,7 +1,6 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Query
 from pydantic import BaseModel
 
-from app.openai_client import OpenAIServiceError
 from app.retrieval import hybrid
 
 router = APIRouter(prefix="/api/search", tags=["search"])
@@ -24,7 +23,4 @@ def search(
     k: int = Query(8, ge=1, le=50),
     document_ids: list[str] | None = Query(None),
 ) -> list[dict]:
-    try:
-        return hybrid.search(q, k, document_ids)
-    except OpenAIServiceError as exc:
-        raise HTTPException(502, str(exc)) from exc
+    return hybrid.search(q, k, document_ids)

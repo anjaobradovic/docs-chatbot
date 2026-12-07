@@ -51,7 +51,6 @@ def test_parser_keeps_page_numbers(pdf_path: Path):
     assert [p.number for p in pages] == list(range(1, PAGE_COUNT + 1))
     for page in pages:
         assert {int(n) for n in MARKER.findall(page.text)} == {page.number}
-        assert f"P{page.number}S0" in page.raw_text
 
 
 def test_page_numbers_are_correct(chunks):
@@ -108,3 +107,15 @@ def test_overlap_can_be_disabled():
     markers = [m.group(0) for piece in pieces for m in MARKER.finditer(piece)]
     assert len(pieces) > 1
     assert markers == [f"P1S{i}" for i in range(SENTENCES_PER_PARAGRAPH * PARAGRAPHS_PER_PAGE)]
+
+
+def test_pages_without_text_are_kept_empty_and_produce_no_chunks(tmp_path: Path):
+    path = tmp_path / "scanned.pdf"
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), "Only this page has text.")
+    doc.new_page()
+    doc.save(path)
+    doc.close()
+    pages = parse_pdf(path)
+    assert [bool(p.text) for p in pages] == [True, False]
+    assert {c.page for c in chunk_pages(pages, "doc-1", "scanned.pdf")} == {1}

@@ -1,9 +1,7 @@
 import json
 
-import openai
-
 from app.config import settings
-from app.openai_client import OpenAIServiceError, get_client
+from app.openai_client import OpenAIServiceError, get_client, openai_errors
 
 SYSTEM_PROMPT = """You answer questions using only the document excerpts provided by the user.
 
@@ -59,15 +57,13 @@ def generate_answer(question: str, chunks: list[dict]) -> dict:
         "type": "json_schema",
         "json_schema": {"name": "cited_answer", "strict": True, "schema": _schema([c["id"] for c in chunks])},
     }
-    try:
+    with openai_errors("Answer generation"):
         response = get_client().chat.completions.create(
             model=settings.chat_model,
             messages=messages,
             response_format=response_format,
             temperature=0,
         )
-    except openai.OpenAIError as exc:
-        raise OpenAIServiceError(f"Answer generation failed: {exc}") from exc
     message = response.choices[0].message
     if message.refusal or not message.content:
         return {"answer": "", "found": False, "citations": []}

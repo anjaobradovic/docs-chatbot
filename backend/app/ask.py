@@ -1,15 +1,14 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from app.openai_client import OpenAIServiceError
 from app.qa.answer import answer_question
 
 router = APIRouter(prefix="/api/ask", tags=["ask"])
 
 
 class AskRequest(BaseModel):
-    question: str = Field(min_length=1, max_length=2000)
-    document_ids: list[str] | None = None
+    question: str = Field(max_length=2000)
+    document_ids: list[str] | None = Field(None, min_length=1)
 
 
 class Citation(BaseModel):
@@ -29,8 +28,5 @@ class AskResponse(BaseModel):
 def ask(request: AskRequest) -> dict:
     question = request.question.strip()
     if not question:
-        raise HTTPException(422, "Question must not be empty.")
-    try:
-        return answer_question(question, request.document_ids)
-    except OpenAIServiceError as exc:
-        raise HTTPException(502, str(exc)) from exc
+        raise HTTPException(400, "Question must not be empty.")
+    return answer_question(question, request.document_ids)

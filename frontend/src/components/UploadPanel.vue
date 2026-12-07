@@ -6,8 +6,8 @@ interface UploadItem {
   id: number
   name: string
   progress: number
-  status: 'uploading' | 'processing' | 'error'
-  error?: string
+  status: 'uploading' | 'processing' | 'warning' | 'error'
+  message?: string
 }
 
 const emit = defineEmits<{ uploaded: [document: DocumentInfo] }>()
@@ -32,7 +32,7 @@ async function upload(file: File) {
   const item = items.value[items.value.length - 1]
   if (!isAllowed(file)) {
     item.status = 'error'
-    item.error = 'Only PDF and DOCX files are supported.'
+    item.message = 'Only PDF and DOCX files are supported.'
     return
   }
   try {
@@ -40,11 +40,17 @@ async function upload(file: File) {
       item.progress = fraction
       if (fraction >= 1) item.status = 'processing'
     })
-    remove(item.id)
     emit('uploaded', document)
+    const skipped = document.pages_without_text
+    if (skipped) {
+      item.status = 'warning'
+      item.message = `${skipped} of ${document.page_count} ${document.page_count === 1 ? 'page' : 'pages'} had no extractable text (likely scanned) and ${skipped === 1 ? 'was' : 'were'} skipped.`
+    } else {
+      remove(item.id)
+    }
   } catch (error) {
     item.status = 'error'
-    item.error = error instanceof Error ? error.message : 'Upload failed.'
+    item.message = error instanceof Error ? error.message : 'Upload failed.'
   }
 }
 
@@ -109,7 +115,7 @@ onBeforeUnmount(() => {
           <span v-else-if="item.status === 'processing'" class="state">Processing</span>
           <button v-else class="text-button" @click="remove(item.id)">Dismiss</button>
         </div>
-        <p v-if="item.status === 'error'" class="error">{{ item.error }}</p>
+        <p v-if="item.message" class="message">{{ item.message }}</p>
         <div v-else class="track" :class="{ indeterminate: item.status === 'processing' }">
           <div class="bar" :style="{ width: `${item.progress * 100}%` }" />
         </div>
@@ -202,6 +208,11 @@ onBeforeUnmount(() => {
   background: var(--error-soft);
 }
 
+.items li.warning {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
 .row {
   display: flex;
   justify-content: space-between;
@@ -251,10 +262,17 @@ onBeforeUnmount(() => {
   }
 }
 
-.error {
+.message {
   margin: 6px 0 0;
-  color: var(--error);
   font-size: 12px;
+}
+
+.error .message {
+  color: var(--error);
+}
+
+.warning .message {
+  color: var(--accent-strong);
 }
 
 @media (max-width: 760px) {
